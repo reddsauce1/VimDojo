@@ -84,15 +84,21 @@ def test_intentional_semantics_are_preserved() -> None:
     )
 
 
-def test_transform_solver_replays_what_it_claims() -> None:
-    """The solver exits non-zero when a line it found does not replay in the real engine.
+def test_short_transform_pars_are_still_optimal() -> None:
+    """These pars are proven, so a shorter line means the stage or the engine changed.
 
-    These stages yank and put, so they fail if the search lets register contents leak from
-    one branch into another. The low cap keeps this quick; it is not a check on their pars.
+    Only stages the solver exhausts in a second or so are listed. It exits non-zero if a line
+    it claims does not replay in the real engine.
     """
-    result = _run("tools/solve-transforms.js", "l10b", "l11d", "l26d", "--cap", "20000")
+    stages = (
+        "l10 l10b l10d l11d l16b l21d l22 l22e l23 l23b l24 l24b l24d l25 l25b l25c"
+    ).split()
+    result = _run("tools/solve-transforms.js", *stages, "--width", "12000")
     assert result.returncode == 0, (
         f"solve-transforms.js failed:\n{result.stdout}\n{result.stderr}"
+    )
+    assert f"{len(stages)} proven optimal, 0 beatable, 0 unproven" in result.stdout, (
+        "a par that was proven optimal no longer is:\n" + result.stdout[-2000:]
     )
 
 

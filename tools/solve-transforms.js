@@ -1,399 +1,376 @@
 #!/usr/bin/env node
-// Search transform stages for a solution shorter than the authored par.
+// Search transform stages, one keystroke at a time, for a solution shorter than par.
 //
-// Transform levels mutate the buffer, so unlike move levels the buffer is part of the
-// search state and the space is far larger. Two things keep it tractable:
+// Every edge is one key through the real engine, and states are explored in order of cost, so
+// the first completion found is the cheapest one the search can reach. The keys on offer are
+// the ones the curriculum has taught by that belt (see TEACHES), with one restriction that
+// keeps insert mode finite: a run of typed text must appear in the target.
 //
-//   1. A cost ceiling. We never need the unbounded optimum — only whether anything beats
-//      par. Searching cost < par either finds an improvement or exhausts, and exhausting
-//      *proves* par optimal over the phrase alphabet. That is a much smaller search.
-//   2. The curriculum. Each belt teaches a handful of operators, so the alphabet at any
-//      stage is small. Same lever that made the move solver exact.
+// Editing states multiply fast. When a cost level holds more than --width states, only the
+// ones whose buffer looks closest to the target are kept, and the verdict drops from OPTIMAL
+// (nothing was discarded, so nothing cheaper exists over these keys) to unproven.
 //
-// Claims are always "optimal over this alphabet", never "optimal in vim" — the alphabet is
-// printed with --alphabet so the claim is auditable.
+// Two answers per stage. "lesson" is the cheapest line that uses something the belt itself
+// teaches, and is what par should be. "any" is the cheapest line with or without the lesson.
 //
-// Usage: node tools/solve-transforms.js [levelId ...] [--cap N] [--alphabet]
+// Usage: node tools/solve-transforms.js [stageId ...] [--width N] [--keys] [--json]
 'use strict';
 
-const fs = require('fs');
-const engine = require('./_engine');
-const { loadLevel, handleKey, LEVELS, getS, setS } = require('./_engine').load({quiet:true});
+const { loadLevel, handleKey, LEVELS, GROUPS, getS, setS } = require('./_engine').load({quiet:true});
 
-/* ---------- state ---------- */
-const copyRegs = regs => Object.fromEntries(Object.entries(regs).map(([name, r]) => [name, { ...r }]));
+/* ---------- what each belt teaches ----------
+   All movement belts come before the first editing belt, so every motion is always on offer.
+   `keys` are normal-mode keys the belt adds; `lesson` names the events (see eventOf) that
+   count as using it. A belt without `lesson` is a review: any line will do. */
+const MOTIONS = [...'hjklwbeWBE0^$G_+-%{}fFtT;,nN*#'];
+const TEACHES = {
+  g07: { keys: ['d', 'x', 'D'], lesson: ['d', 'x', 'D'] },
+  g08: { keys: [...'iaIAoO'], lesson: ['insert'] },
+  g09: { keys: ['c', 'C'], objects: { c: `"'` }, lesson: ['c', 'C'] },
+  g10: { keys: ['y', 'p', 'P'], lesson: ['y', 'put'] },
+  g14: { keys: ['.', 'r'], lesson: ['.', 'r'] },
+  g11: { counts: true, lesson: ['count'] },
+  g13: { keys: ['v', 'V'], lesson: ['visual'] },
+  g15: {},
+  g12: { objects: { c: `w"'([{`, d: `w"'([{`, y: `w"'([{` }, lesson: [...`w"'([{`].map(o => 'obj:' + o) },
+  g21: { objects: { c: 'W`', d: 'W`', y: 'W`' }, lesson: ['obj:W', 'obj:`'] },
+  g22: { objects: { c: '<t', d: '<t', y: '<t' }, lesson: ['obj:<', 'obj:t'] },
+  g23: { objects: { c: 'ps', d: 'ps', y: 'ps' }, lesson: ['obj:p', 'obj:s'] },
+  g16: {},
+  g24: { caseOps: true, lesson: ['gU', 'gu', 'g~'] },
+  g25: { keys: ['>', '<', 'R'], lesson: ['>', '<', 'R'] },
+  g26: { registers: ['a', 'b'], lesson: ['named'] },
+  g27: { macros: true, lesson: ['macro'] },
+};
 
-/* Everything a later keystroke can observe must be copied here and put back by restore().
-   Branches share one live S, so a field left out leaks from whichever branch ran last. */
-function snap() {
-  const S = getS();
-  // The engine commits a change to lastChange only when the next command starts. The search
-  // keeps states only between commands, so commit it now rather than carry recKeys around.
-  const pendingChange = S.recMut && !S.recSkip && S.recKeys.length;
+function taughtBy(gid) {
+  const editing = GROUPS.map(g => g.id).filter(id => LEVELS.some(l => l.gid === id && l.type === 'transform'));
+  const missing = editing.filter(id => !TEACHES[id]);
+  if (missing.length) throw new Error(`TEACHES has no entry for ${missing.join(', ')}`);
+  const out = { keys: new Set(), objects: {}, counts: false, caseOps: false, registers: [], macros: false };
+  for (const id of editing.slice(0, editing.indexOf(gid) + 1)) {
+    const t = TEACHES[id];
+    for (const k of t.keys || []) out.keys.add(k);
+    for (const [op, objs] of Object.entries(t.objects || {})) out.objects[op] = (out.objects[op] || '') + objs;
+    if (t.counts) out.counts = true;
+    if (t.caseOps) out.caseOps = true;
+    if (t.registers) out.registers = t.registers;
+    if (t.macros) out.macros = true;
+  }
+  return out;
+}
+
+/* ---------- state ----------
+   Branches share the engine's one live S, so whatever a later key can observe has to be
+   copied, and nothing copied may be mutated in place by the engine. The engine replaces
+   register entries, lastFind and anchor rather than editing them; arrays and maps it edits.
+   Undo history is dropped: undoing work already paid for is never on a shortest path. */
+function copyState(s) {
   return {
-    lines: S.lines.slice(), r: S.r, c: S.c, goal: S.goal, mode: S.mode,
-    count: S.count, opCount: S.opCount, op: S.op,
-    pendingChar: S.pendingChar, tobj: S.tobj, gPend: S.gPend, anchor: S.anchor,
-    regs: copyRegs(S.regs), regPend: S.regPend, regWait: S.regWait,
-    macros: { ...S.macros }, macroReg: S.macroReg, macroBuf: S.macroBuf && S.macroBuf.slice(),
-    lastMacroReg: S.lastMacroReg, qWait: S.qWait, atWait: S.atWait,
-    lastFind: S.lastFind ? { ...S.lastFind } : null,
-    search: S.search, searchBuf: S.searchBuf, done: S.done, keys: S.keys,
-    lastChange: pendingChange ? S.recKeys.slice() : S.lastChange,
-    usedKeys: new Set(S.usedKeys),
-    undo: [], redo: [], recKeys: [], recMut: false, recSkip: false,
+    ...s, lines: s.lines.slice(), regs: { ...s.regs }, recKeys: s.recKeys.slice(),
+    usedKeys: new Set(s.usedKeys), macros: { ...s.macros },
+    macroBuf: s.macroBuf && s.macroBuf.slice(), undo: [], redo: [], keyLog: [],
   };
 }
-function restore(s) {
-  const S = getS();
-  Object.assign(S, s, {
-    lines: s.lines.slice(), regs: copyRegs(s.regs),
-    macros: { ...s.macros }, macroBuf: s.macroBuf && s.macroBuf.slice(),
-    lastFind: s.lastFind ? { ...s.lastFind } : null,
-    anchor: s.anchor ? { ...s.anchor } : null,
-    lastChange: s.lastChange ? s.lastChange.slice() : null,
-    usedKeys: new Set(s.usedKeys),
-    undo: [], redo: [], recKeys: [],
-  });
-  setS(S);
+const pendingCommand = s => s.op || s.count || s.opCount || s.pendingChar || s.tobj || s.gPend ||
+  s.regPend || s.regWait || s.qWait || s.atWait;
+
+/* The engine moves recKeys into lastChange only when the next command starts. */
+const repeatable = s => (s.recMut && !s.recSkip && s.mode === 'normal' && !pendingCommand(s))
+  ? s.recKeys : s.lastChange;
+
+function makeKeyOf(taught, required) {
+  const canPut = taught.keys.has('p'), canRepeat = taught.keys.has('.');
+  const reg = r => r ? (r.line ? 'L' : 'C') + r.text : '';
+  return (s, typed, used) => [
+    s.lines.join('\n'), s.r, s.c, s.goal, s.mode, s.op, s.count, s.opCount, s.pendingChar,
+    s.tobj, s.gPend, s.regPend, s.regWait, s.qWait, s.atWait,
+    s.anchor ? s.anchor.r + ',' + s.anchor.c : '', s.lastFind ? s.lastFind.type + s.lastFind.ch : '',
+    s.search, s.searchBuf, typed, used,
+    canPut ? reg(s.regs['"']) : '', ...taught.registers.map(n => reg(s.regs[n])),
+    canRepeat ? (repeatable(s) || []).join('') : '',
+    canRepeat && (s.mode !== 'normal' || pendingCommand(s)) ? s.recKeys.join('') + s.recMut + s.recSkip : '',
+    taught.macros ? (s.macroReg || '') + (s.macroBuf || []).join('') + '|' + (s.macros.a || []).join('') + (s.lastMacroReg || '') : '',
+    required.filter(k => s.usedKeys.has(k)).join(''),
+  ].join('\u0001');
 }
 
-/* Two states are the same only if every phrase available to the stage treats them the same.
-   Registers, the last change and required keys therefore join the key only when the stage
-   can observe them; including them always would split states that behave identically. Undo
-   history never matters: no shortest path undoes work it just paid for. */
-function makeKeyOf(lv) {
-  const caps = capsAt(lv.gid);
-  const canPut = caps.put.length > 0;
-  const canRepeat = caps.misc.includes('.');
-  const required = lv.requires || [];
-  return s => JSON.stringify([
-    s.lines, s.r, s.c, s.goal === Infinity ? 'eol' : s.goal,
-    canPut ? [s.regs['"'].text, s.regs['"'].line] : null,
-    canRepeat ? s.lastChange : null,
-    required.filter(k => s.usedKeys.has(k)),
-  ]);
-}
-
-/* ---------- alphabet ----------
-   Belt vocabularies are compound display labels ("d$ / D", "ci\" / di\""), so capabilities
-   are declared here per belt id rather than parsed out of them. Cumulative: a stage in belt
-   N may use everything belts 1..N teach. */
-const MOTIONS = ['h', 'l', '0', '^', '$', 'w', 'b', 'e', 'j', 'k', 'G'];
-/* Key order IS the teaching order: capsAt() slices up to a belt, so this must list belts in
-   the same order as GROUPS. Every belt needs an entry: a missing one slices to nothing, and an
-   empty alphabet makes "proven optimal" vacuously true. `unmodelled` marks a belt whose own
-   lesson phrasesFor() cannot type yet, so no verdict on its par is possible. */
-const CAPS = {
-  g07: { del: ['x', 'D', 'dd'], op: ['d'] },
-  g08: { ins: ['i', 'a', 'I', 'A', 'o', 'O'] },
-  g09: { op: ['c'], del: ['C', 'cc'], tobj: ['"'] },
-  g10: { op: ['y'], del: ['yy'], put: ['p', 'P'] },
-  g14: { misc: ['.', 'r', 'u'] },
-  g11: { counts: true },
-  g13: { unmodelled: true },
-  g15: {},
-  g12: { tobj: ['w', '"', '(', ')', '{', '}'], tobjOps: ['c', 'd'] },
-  g21: { tobj: ['W', '`'] },
-  g22: { tobj: ['<', '>', 't'] },
-  g23: { tobj: ['p', 's'] },
-  g16: {},
-  g24: { unmodelled: true },
-  g25: { unmodelled: true },
-  g26: { unmodelled: true },
-  g27: { unmodelled: true },
-};
-function capsAt(gid) {
-  const order = Object.keys(CAPS);
-  const upto = order.slice(0, order.indexOf(gid) + 1);
-  const out = { del: [], op: [], ins: [], put: [], tobj: [], tobjOps: [], misc: [], counts: false };
-  for (const g of upto) {
-    const c = CAPS[g] || {};
-    for (const k of ['del', 'op', 'ins', 'put', 'tobj', 'tobjOps', 'misc']) if (c[k]) out[k].push(...c[k]);
-    if (c.counts) out.counts = true;
+/* ---------- which keys are worth pressing ---------- */
+function keysFor(s, typed, taught, targetFlat) {
+  if (s.mode === 'insert' || s.mode === 'replace') {
+    const out = ['<Esc>'];
+    const next = new Set();
+    for (let i = targetFlat.indexOf(typed); i >= 0 && i < targetFlat.length; i = targetFlat.indexOf(typed, i + 1)) next.add(targetFlat[i + typed.length]);
+    next.delete(undefined);
+    for (const ch of next) out.push(ch === '\n' ? '<CR>' : ch);
+    return out;
   }
+  if (s.mode === 'search') {
+    const out = s.searchBuf ? ['<CR>'] : [];
+    const next = new Set();
+    for (const l of s.lines) for (let i = l.indexOf(s.searchBuf); i >= 0 && i < l.length; i = l.indexOf(s.searchBuf, i + 1)) next.add(l[i + s.searchBuf.length]);
+    next.delete(undefined);
+    return out.concat([...next]);
+  }
+  if (s.pendingChar === 'r') return [...new Set(targetFlat.replace(/\n/g, ''))];
+  if (s.pendingChar) return [...new Set(s.lines[s.r])];
+  if (s.regWait) return taught.registers;
+  if (s.qWait) return ['a'];
+  if (s.atWait) return s.lastMacroReg ? ['a', '@'] : ['a'];
+  if (s.tobj) return [...(taught.objects[s.op] || taught.objects.d || '')];
+  if (s.gPend) return !s.op && taught.caseOps && s.mode === 'normal' ? ['g', 'U', 'u', '~'] : ['g'];
+
+  const count = s.op ? s.opCount : s.count;
+  const digits = [...(count ? '0123456789' : '123456789')];
+  const jumps = ['G', '|', 'g'];
+  // {n}G and {n}| are movement-belt lessons; a count on anything else waits for g11.
+  if (count && !taught.counts) return count.length < 2 ? digits.concat(jumps) : jumps;
+  // `0` extends a count, so once two digits are in it has to go too or counts never stop growing.
+  const base = MOTIONS.filter(k => k !== '0' || !count).concat('g', count.length < 2 ? digits : [], count ? '|' : []);
+  if (s.mode === 'visual' || s.mode === 'vline') return base.concat('d', 'y', 'c');
+  if (s.op) {
+    const out = base.filter(k => k !== 'g' || !s.op.startsWith('g'));
+    if (s.op.length === 1) out.push(s.op);
+    if (taught.objects[s.op] || (s.op.length === 2 || '<>'.includes(s.op)) && taught.objects.d) out.push('i', 'a');
+    return out;
+  }
+  if (s.regPend) return ['y', 'd', 'x', 'D', 'p', 'P'];
+  const out = base.concat('/', [...taught.keys]);
+  if (taught.registers.length) out.push('"');
+  if (taught.macros) out.push('@', 'q');
   return out;
 }
 
-/* Text a solution might type. Anything inserted has to survive into the target, so
-   candidates are drawn from the target itself: the runs where each start line diverges from
-   its target line, plus whole target lines for o/O. Deriving these per stage (not per
-   state) keeps the edge count small; it is also why the claim is alphabet-relative — a
-   solution that types something absent from this set is outside the search. */
-function insertTexts(lv) {
-  const out = new Set();
-  const tgt = lv.target || [];
-  const src = lv.start || [];
-  for (let i = 0; i < tgt.length; i++) {
-    const a = src[i] ?? '', b = tgt[i];
-    out.add(b);
-    let p = 0;
-    while (p < a.length && p < b.length && a[p] === b[p]) p++;
-    let q = 0;
-    while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
-    const run = b.slice(p, b.length - q);
-    if (run) { out.add(run); for (const ch of run) out.add(ch); }
-  }
-  for (const ch of new Set(tgt.join(''))) if (ch.trim()) out.add(ch);
-  return [...out].filter(t => t.length <= 24);
-}
-
-/* The capabilities this belt introduces — what a lesson-optimal solution must actually use.
-   Mirrors solve-moves.js: par should be the best line using what the stage teaches, not the
-   best line available to someone who has finished the curriculum. */
-function newCapsFor(gid) {
-  const c = CAPS[gid] || {};
-  const out = new Set();
-  for (const k of ['del', 'op', 'ins', 'put', 'tobj', 'tobjOps', 'misc']) for (const v of c[k] || []) out.add(v);
-  if (c.counts) out.add('counts');
-  return out;
-}
-
-function phrasesFor(lv) {
-  const caps = capsAt(lv.gid);
+/* What the key just completed, or null. A command that changed nothing taught nothing. */
+function eventsOf(a, k, b) {
+  const edited = a.lines.length !== b.lines.length || a.lines.some((l, i) => l !== b.lines[i]);
+  const yanked = a.regs['"'] !== b.regs['"'];
+  const entered = b.mode === 'insert' && a.mode !== 'insert';
+  if (a.mode === 'visual' || a.mode === 'vline') return edited || yanked || entered ? ['visual', k] : [];
+  if (a.mode !== 'normal') return a.mode === 'replace' && edited ? ['R'] : [];
+  if (!edited && !yanked && !entered) return [];
   const out = [];
-  // Each phrase carries the capability tokens it exercises so the lesson requirement can be
-  // checked without re-parsing keystrokes.
-  const push = (keys, ...toks) => out.push({ keys, toks });
-  const nlines = lv.start.length;
-  const maxLen = Math.max(...lv.start.map(l => l.length), ...(lv.target || []).map(l => l.length));
-
-  for (const m of MOTIONS) push([m]);
-  push(['g', 'g']);
-  const chars = [...new Set((lv.start.join('') + (lv.target || []).join('')).split('').filter(c => c.trim()))];
-  for (const f of ['f', 'F', 't', 'T']) for (const ch of chars) push([f, ch]);
-
-  if (caps.counts) {
-    for (const m of ['h', 'l', 'w', 'b', 'e', 'j', 'k', 'G']) {
-      const cap = 'jkG'.includes(m) ? nlines : maxLen;
-      for (let n = 2; n <= Math.min(cap, 20); n++) push([...String(n), m], 'counts');
-    }
-  }
-
-  for (const d of caps.del) push([...d], d);
-  if (caps.counts) for (const d of caps.del) for (let n = 2; n <= Math.min(nlines, 9); n++) push([...String(n), ...d], d, 'counts');
-  for (const p of caps.put) push([p], p);
-
-  // operator + motion (d, y). c is handled with the insert phrases since it opens insert mode.
-  for (const op of caps.op) {
-    if (op === 'c') continue;
-    for (const m of MOTIONS) push([op, m], op);
-    for (const f of ['f', 'F', 't', 'T']) for (const ch of chars) push([op, f, ch], op);
-    if (caps.counts) for (const m of ['w', 'b', 'e', 'j', 'k']) for (let n = 2; n <= 9; n++) push([op, ...String(n), m], op, 'counts');
-  }
-
-  // operator + text object
-  for (const op of caps.tobjOps) for (const t of caps.tobj) { push([op, 'i', t], op, t); push([op, 'a', t], op, t); }
-
-  const texts = caps.ins.length || caps.op.includes('c') ? insertTexts(lv) : [];
-  for (const entry of caps.ins) for (const t of texts) push([entry, ...t, '<Esc>'], entry);
-  if (caps.op.includes('c')) {
-    for (const t of texts) {
-      for (const m of ['w', 'e', '$', 'b']) push(['c', m, ...t, '<Esc>'], 'c');
-      for (const d of caps.del.filter(x => x === 'C' || x === 'cc')) push([...d, ...t, '<Esc>'], d);
-      for (const tj of caps.tobj) { push(['c', 'i', tj, ...t, '<Esc>'], 'c', tj); push(['c', 'a', tj, ...t, '<Esc>'], 'c', tj); }
-    }
-  }
-  for (const m of caps.misc) {
-    if (m === 'r') { for (const ch of chars) push(['r', ch], 'r'); }
-    else if (m === '.') push(['.'], '.');
-    // 'u' is never on a shortest path: undoing discards keystrokes already paid for.
-  }
+  if (a.op) { out.push(a.op); if (a.tobj) out.push('obj:' + k); }
+  else if (a.atWait) out.push('macro');
+  else if (a.pendingChar === 'r') out.push('r');
+  else if (k === 'p' || k === 'P') out.push('put');
+  else if ('iaIAoO'.includes(k)) out.push('insert');
+  else out.push(k);
+  if (a.count || a.opCount) out.push('count');
+  if (a.regPend) out.push('named');
   return out;
 }
 
-/* When a belt teaches no way to add text — no insert mode, no put — every remaining edit can
-   only remove characters. The target must therefore still be a subsequence of the buffer;
-   once it is not, the needed text is gone for good and the branch is dead. This is a sound
-   necessary condition, not a heuristic, and it prunes the overwhelming majority of the
-   deletions that a blind search would keep. */
-function isSubsequence(needle, hay) {
-  let i = 0;
-  for (let j = 0; j < hay.length && i < needle.length; j++) if (hay[j] === needle[i]) i++;
-  return i === needle.length;
+/* ---------- pruning ---------- */
+/* Sound: a character found neither in the buffer nor in anything that can be replayed has to
+   be typed, one key each. Case operators and shifts can also produce text, so characters they
+   could supply are not counted once those belts have been reached. */
+function keysStillNeeded(s, targetChars, taught) {
+  let have = s.lines.join('');
+  for (const n in s.regs) have += s.regs[n].text;
+  for (const list of [s.lastChange, s.recKeys, s.macroBuf, s.macros.a]) if (list) have += list.join('');
+  if (taught.caseOps) have += have.toLowerCase() + have.toUpperCase();
+  if (taught.keys.has('>')) have += ' ';
+  let n = 0;
+  for (const ch of targetChars) if (!have.includes(ch)) n++;
+  return Math.max(1, n);
 }
 
-/* ---------- bounded uniform-cost search ---------- */
-function solve(idx, lv, ceiling, nodeCap, require) {
-  const phrases = phrasesFor(lv);
-  const target = lv.target;
-  const caps = capsAt(lv.gid);
-  const deleteOnly = !caps.ins.length && !caps.put.length && !caps.op.includes('c');
-  const targetFlat = target.join('\n');
-  loadLevel(idx);
-  const start = snap();
-  // Nodes link to their parent rather than carrying a copy of the path. Copying the path
-  // per edge allocates an array for every one of millions of transitions and exhausts the
-  // heap long before the search is interesting.
-  const trace = node => { const out = []; for (let n = node; n.prev; n = n.prev) out.unshift(n.phrase); return out; };
+/* The rest of this section only guesses which states to keep when a level overflows. */
 
-  start.used = !require;
-  const keyOf = makeKeyOf(lv);
-  const fullKey = s => keyOf(s) + (s.used ? '|1' : '|0');
-  const best = new Map([[fullKey(start), 0]]);
-  const buckets = [[{ state: start, prev: null, phrase: null }]];
-  let cost = 0, expanded = 0;
+/* Cost of aligning the buffer with the target: each gap costs about what a command costs, and
+   missing text also costs its length. Pricing missing text any lower makes wiping the buffer
+   look like progress; text that need not be typed again is credited in stored() instead. */
+function distance(from, to) {
+  const GAP = 2, SWAP_CASE = 0.7, INF = 1e9;
+  let start = 0, i = from.length, j = to.length;
+  while (start < i && start < j && from[start] === to[start]) start++;
+  while (i > start && j > start && from[i - 1] === to[j - 1]) { i--; j--; }
+  const a = from.slice(start, i), b = to.slice(start, j);
+  const row = () => new Float64Array(b.length + 1).fill(INF);
+  let match = row(), del = row(), ins = row();
+  match[0] = 0;
+  for (let y = 1; y <= b.length; y++) ins[y] = GAP + y;
+  for (let x = 1; x <= a.length; x++) {
+    const m = row(), d = row(), n = row();
+    for (let y = 0; y <= b.length; y++) {
+      d[y] = Math.min(del[y] + 0.01, Math.min(match[y], ins[y]) + GAP);
+      if (!y) continue;
+      const diagonal = Math.min(match[y - 1], del[y - 1], ins[y - 1]);
+      if (a[x - 1] === b[y - 1]) m[y] = diagonal;
+      else if (a[x - 1].toLowerCase() === b[y - 1].toLowerCase()) m[y] = diagonal + SWAP_CASE;
+      n[y] = Math.min(n[y - 1] + 1, Math.min(m[y - 1], d[y - 1]) + GAP + 1);
+    }
+    match = m; del = d; ins = n;
+  }
+  return Math.min(match[b.length], del[b.length], ins[b.length]);
+}
 
-  while (cost < buckets.length && cost < ceiling) {
-    const bucket = buckets[cost];
-    if (!bucket || !bucket.length) { cost++; continue; }
-    const node = bucket.pop();
-    const state = node.state;
-    if ((best.get(fullKey(state)) ?? Infinity) < cost) continue;
-    expanded++;
-    if (best.size > nodeCap) return { par: null, path: null, expanded, capped: true };
-
-    for (const phrase of phrases) {
-      // A phrase can finish the stage before its last key — transform stages complete the
-      // instant the buffer matches, so a trailing Esc may never be paid for. Only the
-      // one-key floor is a sound pre-prune; the real cost comes from the engine.
-      if (cost + 1 >= ceiling) break;
-      restore(state);
-      for (const k of phrase.keys) { if (getS().done) break; handleKey(k); }
-      const next = snap();
-      next.used = state.used || (require ? phrase.toks.some(t => require.has(t)) : true);
-      if (next.done) {
-        if (next.keys >= ceiling || !next.used) continue;
-        return { par: next.keys, path: trace({ prev: node, phrase }), expanded, capped: false };
-      }
-      const nextCost = cost + phrase.keys.length;
-      if (nextCost >= ceiling) continue;
-      if (next.mode !== 'normal' || next.count || next.pendingChar || next.gPend || next.op) continue;
-      // When c finds no text object, its text runs as commands and can leave these half-typed.
-      if (next.regPend || next.regWait || next.qWait || next.atWait || next.macroReg) continue;
-      const flat = next.lines.join('\n');
-      if (deleteOnly && !isSubsequence(targetFlat, flat)) continue; // needed text destroyed
-      const kk = fullKey(next);
-      if ((best.get(kk) ?? Infinity) <= nextCost) continue;
-      best.set(kk, nextCost);
-      (buckets[nextCost] ||= []).push({ state: next, prev: node, phrase });
+/* Text held in a register, or typed by a change that . or a macro can repeat, saves its own
+   length each time the target still wants another copy. */
+function stored(s, flat, targetFlat) {
+  const occurrences = (hay, needle) => hay.split(needle).length - 1;
+  const saving = text => Math.max(0, occurrences(targetFlat, text) - occurrences(flat, text)) * text.length * 0.9;
+  let credit = 0;
+  for (const text of new Set(Object.values(s.regs).map(r => r.text))) if (text) credit += saving(text);
+  const repeats = new Set();
+  for (const keys of [repeatable(s), s.macroBuf, s.macros.a]) {
+    if (!keys) continue;
+    // Skip the command itself (up to three keys) to get at the text it typed.
+    for (const run of keys.map(k => k.length > 1 ? '\n' : k).join('').split('\n')) {
+      const text = [run.slice(1), run.slice(2), run.slice(3)].find(t => t && saving(t));
+      if (text) repeats.add(text);
     }
   }
-  return { par: null, path: null, expanded, capped: false }; // exhausted: nothing beats par
+  for (const text of repeats) credit += saving(text);
+  return credit;
 }
+/* One key of progress inside a half-typed command is still progress; without this, states
+   that have just finished a command crowd out the ones about to finish a better one. */
+const begun = s => (s.op ? 1 : 0) + (s.tobj ? 0.5 : 0) + (s.pendingChar || s.regWait || s.regPend || s.atWait ? 0.5 : 0) +
+  (s.mode === 'insert' || s.mode === 'replace' ? 1 : 0);
+
+/* Getting to the next edit costs keys too: a little for each line away, up to a jump. */
+function travel(s, target) {
+  const a = s.lines;
+  let top = 0, end = 0;
+  while (top < a.length && top < target.length && a[top] === target[top]) top++;
+  while (end < a.length - top && end < target.length - top && a[a.length - 1 - end] === target[target.length - 1 - end]) end++;
+  const last = Math.max(top, a.length - 1 - end);
+  let near = Infinity;
+  for (let r = top; r <= last; r++) {
+    if (r > top && r < last && target.includes(a[r])) continue;
+    near = Math.min(near, Math.abs(r - s.r));
+  }
+  if (near) return Math.min(2.5, near) + 0.5;
+  // On an unfinished line: is the cursor at the place where it first goes wrong?
+  const want = target[s.r] ?? '', have = a[s.r] ?? '';
+  let p = 0;
+  while (p < have.length && have[p] === want[p]) p++;
+  return Math.abs(p - s.c) <= 1 ? 0 : 1;
+}
+
+/* ---------- search ---------- */
+
+function solve(idx, ceiling, width) {
+  const lv = LEVELS[idx];
+  const taught = taughtBy(lv.gid);
+  const lesson = TEACHES[lv.gid].lesson;
+  const keyOf = makeKeyOf(taught, lv.requires || []);
+  const targetFlat = lv.target.join('\n');
+  const targetChars = [...new Set(lv.target.join(''))];
+  const distances = new Map();
+  const distanceTo = flat => {
+    let d = distances.get(flat);
+    if (d === undefined) distances.set(flat, d = distance(flat, targetFlat));
+    return d;
+  };
+  const trace = (node, last) => { const out = [last]; for (let n = node; n.prev; n = n.prev) out.unshift(n.key); return out; };
+
+  loadLevel(idx);
+  const seen = new Set();
+  let level = [{ s: copyState(getS()), typed: '', used: !lesson, prev: null, key: null }];
+  let trimmed = false, visited = 0, any = null;
+
+  // `cost` is the price of the key about to be pressed; anything below the ceiling improves.
+  for (let cost = 1; cost < ceiling && level.length; cost++) {
+    const next = [], done = [];
+    for (const node of level) {
+      visited++;
+      for (const k of keysFor(node.s, node.typed, taught, targetFlat)) {
+        setS(copyState(node.s));
+        handleKey(k);
+        const s = getS();
+        const used = node.used || (lesson && eventsOf(node.s, k, s).some(e => lesson.includes(e)));
+        if (s.done) { done.push({ used, mode: s.mode, keys: trace(node, k) }); continue; }
+        if (cost + keysStillNeeded(s, targetChars, taught) >= ceiling) continue;
+        const typing = s.mode === 'insert' || s.mode === 'replace';
+        const typed = !typing ? '' : node.s.mode !== s.mode ? '' : node.typed + (k === '<CR>' ? '\n' : k);
+        const id = keyOf(s, typed, used);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        s.undo = []; s.redo = [];
+        next.push({ s, typed, used, prev: node, key: k });
+      }
+      node.s = null; // only prev and key are needed from here on, to print the line
+    }
+    if (done.length && !any) any = { cost, proven: !trimmed, lines: done };
+    const taughtLines = done.filter(d => d.used);
+    if (taughtLines.length) return { lesson: { cost, proven: !trimmed, lines: taughtLines }, any, trimmed, visited };
+    level = next;
+    if (level.length > width) {
+      trimmed = true;
+      for (const n of level) {
+        const flat = n.s.lines.join('\n');
+        n.h = distanceTo(flat) + (n.used ? 0 : 1) - stored(n.s, flat, targetFlat) - begun(n.s)
+          + travel(n.s, lv.target);
+      }
+      level.sort((a, b) => a.h - b.h);
+      // No one buffer may fill the level, or a single good edit would be all that survives.
+      const perBufferCap = Math.ceil(width / 20);
+      const kept = [], perBuffer = new Map();
+      for (const n of level) {
+        const flat = n.s.lines.join('\n'), c = perBuffer.get(flat) || 0;
+        if (c >= perBufferCap) continue;
+        perBuffer.set(flat, c + 1);
+        kept.push(n);
+        if (kept.length >= width) break;
+      }
+      level = kept;
+      if (distances.size > 500000) distances.clear();
+      if (seen.size > 4000000) seen.clear();
+    }
+  }
+  return { lesson: null, any, trimmed, visited };
+}
+
+/* Play a claimed line from scratch. Independent of the search's own state copying. */
+function replays(idx, keys) {
+  loadLevel(idx);
+  for (const k of keys) { if (getS().done) return false; handleKey(k); }
+  return getS().done && getS().keys === keys.length;
+}
+const show = keys => keys.map(k => k === '<Esc>' ? '⎋' : k === '<CR>' ? '⏎' : k).join('');
+/* Prefer a line that leaves the learner in normal mode: a stage completes the moment the
+   buffer matches, so c-based lines often stop mid-insert and make poor model answers. */
+const best = found => found.lines.slice().sort((a, b) => (a.mode !== 'normal') - (b.mode !== 'normal'))[0];
 
 /* ---------- run ---------- */
-const args = process.argv.slice(2);
-const showAlpha = args.includes('--alphabet');
-const writeSol = args.includes('--write-sol');
-const bakeBetter = args.includes('--bake-better');
-const capArg = args.indexOf('--cap');
-const NODE_CAP = capArg >= 0 ? parseInt(args[capArg + 1], 10) : 400000;
-const want = args.filter((a, i) => !a.startsWith('--') && !(capArg >= 0 && i === capArg + 1));
+function main() {
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--width');
+  const width = at >= 0 ? parseInt(args[at + 1], 10) : 20000;
+  if (!(width > 0)) throw new Error('--width needs a positive number');
+  const want = args.filter((a, i) => !a.startsWith('--') && !(at >= 0 && i === at + 1));
+  const unknown = want.filter(id => !LEVELS.some(l => l.id === id && l.type === 'transform'));
+  if (unknown.length) throw new Error(`not transform stages: ${unknown.join(', ')}`);
 
-/* Replay a solved path and return the keys actually consumed, grouped per phrase. A stage
-   completes the instant the buffer matches, which can happen partway through a phrase — an
-   insert phrase would keep typing past the target. Writing the untruncated phrase into sol
-   would therefore overshoot, so sol is built from what the engine actually consumed. */
-function consumedSegments(idx, path) {
-  loadLevel(idx);
-  const segs = [];
-  for (const phrase of path) {
-    let seg = '';
-    for (const k of phrase.keys) {
-      if (getS().done) break;
-      handleKey(k);
-      seg += k === '<CR>' ? '⏎' : k === '<Esc>' ? '⎋' : k;
+  const rows = [];
+  LEVELS.forEach((lv, idx) => {
+    if (lv.type !== 'transform' || (want.length && !want.includes(lv.id))) return;
+    if (args.includes('--keys')) {
+      const t = taughtBy(lv.gid);
+      console.log(`${lv.id}: ${[...MOTIONS, 'gg', '/', ...t.keys].join(' ')} objects=${JSON.stringify(t.objects)} counts=${t.counts} case=${t.caseOps} registers=${t.registers} macros=${t.macros}`);
+      return;
     }
-    if (seg) segs.push(seg);
-    if (getS().done) break;
-  }
-  return { segs, done: getS().done, keys: getS().keys };
-}
-
-function replaceSol(src, id, segs) {
-  const anchor = src.indexOf(`id:'${id}'`);
-  if (anchor < 0) throw new Error(`stage ${id} not found`);
-  const open = src.indexOf('sol:[', anchor);
-  if (open < 0) throw new Error(`sol for ${id} not found`);
-  let i = open + 'sol:['.length, inStr = false;
-  for (; i < src.length; i++) {
-    const ch = src[i];
-    if (inStr) { if (ch === '\\') i++; else if (ch === "'") inStr = false; }
-    else if (ch === "'") inStr = true;
-    else if (ch === ']') break;
-  }
-  if (i >= src.length) throw new Error(`unterminated sol for ${id}`);
-  const q = t => "'" + t.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
-  return src.slice(0, open) + 'sol:[' + segs.map(q).join(',') + src.slice(i);
-}
-
-const rows = [];
-for (let i = 0; i < LEVELS.length; i++) {
-  const lv = LEVELS[i];
-  if (lv.type !== 'transform') continue;
-  if (want.length && !want.includes(lv.id)) continue;
-
-  if (showAlpha) { console.log(`${lv.id}: ${phrasesFor(lv).length} phrases, texts=${JSON.stringify(insertTexts(lv).slice(0, 12))}`); continue; }
-
-  const t0 = Date.now();
-  // A review belt introduces nothing, so there is no lesson to require — an empty
-  // requirement set would be unsatisfiable and every stage would falsely read as optimal.
-  const req = newCapsFor(lv.gid);
-  const unmodelled = !!CAPS[lv.gid].unmodelled;
-  const lesson = unmodelled
-    ? { par: null, path: null, expanded: 0, capped: false }
-    : solve(i, lv, lv.par, NODE_CAP, req.size ? req : null);
-  const cumulative = solve(i, lv, lesson.par ?? lv.par, NODE_CAP, null);
-  const secs = ((Date.now() - t0) / 1000).toFixed(1);
-
-  const check = (res, label) => {
-    if (res.par === null) return true;
-    const v = consumedSegments(i, res.path);
-    if (v.done && v.keys === res.par) return true;
-    console.error(`VERIFY FAILED ${lv.id} (${label}): replay done=${v.done} keys=${v.keys}, claimed ${res.par}`);
-    process.exitCode = 1;
-    return false;
-  };
-  if (!check(lesson, 'lesson') || !check(cumulative, 'cumulative')) continue;
-
-  const verdict = unmodelled ? 'unmodelled' : lesson.par !== null ? 'BEATABLE' : (lesson.capped ? 'unproven' : 'OPTIMAL');
-  rows.push({
-    id: lv.id, idx: i, par: lv.par, found: lesson.par, verdict,
-    cum: cumulative.par, cumKeys: cumulative.path ? cumulative.path.map(p => p.keys.join('')).join(' ') : null,
-    expanded: lesson.expanded, secs,
+    const t0 = Date.now();
+    const res = solve(idx, lv.par, width);
+    for (const found of [res.lesson, res.any]) if (found) for (const l of found.lines) if (!replays(idx, l.keys)) {
+      console.error(`VERIFY FAILED ${lv.id}: ${show(l.keys)} does not complete the stage`);
+      process.exitCode = 1;
+    }
+    const verdict = res.lesson ? 'BEATABLE' : res.trimmed ? 'unproven' : 'OPTIMAL';
+    const row = { id: lv.id, par: lv.par, verdict, secs: +((Date.now() - t0) / 1000).toFixed(1), visited: res.visited };
+    if (res.lesson) Object.assign(row, { lesson: res.lesson.cost, lessonKeys: show(best(res.lesson).keys), lessonMode: best(res.lesson).mode });
+    if (res.any && (!res.lesson || res.any.cost < res.lesson.cost)) Object.assign(row, { any: res.any.cost, anyKeys: show(best(res.any).keys) });
+    rows.push(row);
+    if (args.includes('--json')) { console.log(JSON.stringify(row)); return; }
+    console.log(`${lv.id.padEnd(6)} par ${String(lv.par).padStart(3)}  ${verdict}` +
+      (res.lesson ? ` -> ${row.lesson}  ${row.lessonKeys}${row.lessonMode === 'normal' ? '' : `  (stops in ${row.lessonMode} mode)`}` : '') +
+      (row.any ? `   [without the lesson: ${row.any}  ${row.anyKeys}]` : '') + `   ${row.secs}s`);
   });
-  console.log(`${lv.id.padEnd(6)} par ${String(lv.par).padStart(3)}  ${verdict.padEnd(10)}${lesson.par !== null ? ' -> ' + lesson.par : ''}${cumulative.par !== null ? '   (cumulative ' + cumulative.par + ')' : ''}  [${secs}s, ${lesson.expanded} states${lesson.capped ? ', CAP' : ''}]`);
-  if (lesson.par !== null) console.log(`       lesson: ${lesson.path.map(p => p.keys.join('')).join(' ')}`);
+  if (args.includes('--json') || args.includes('--keys')) return;
+  const count = v => rows.filter(r => r.verdict === v).length;
+  console.log(`\n${rows.length} stages: ${count('OPTIMAL')} proven optimal, ${count('BEATABLE')} beatable, ${count('unproven')} unproven (more than ${width} states at some cost)`);
 }
-
-if (!showAlpha) {
-  const beat = rows.filter(r => r.verdict === 'BEATABLE');
-  const opt = rows.filter(r => r.verdict === 'OPTIMAL');
-  const unp = rows.filter(r => r.verdict === 'unproven');
-  console.log('\n=== summary ===');
-  console.log(`${rows.length} transform stages searched (lesson-constrained)`);
-  console.log(`${opt.length} proven optimal over the alphabet`);
-  console.log(`${beat.length} where par should tighten`);
-  beat.forEach(r => console.log(`  ${r.id}: ${r.par} -> ${r.found}`));
-  console.log(`${unp.length} unproven — hit the ${NODE_CAP} state cap`);
-  const unm = rows.filter(r => r.verdict === 'unmodelled');
-  console.log(`${unm.length} not judged — the solver cannot type what the belt teaches`);
-  const better = rows.filter(r => r.cum !== null && r.cum < (r.found ?? r.par));
-  console.log(`${better.length} with a cheaper line that ignores the lesson (for "Beyond par")`);
-  better.forEach(r => console.log(`  ${r.id}: ${r.cum} via ${r.cumKeys}`));
-
-  if (writeSol) {
-    const PATH = engine.LEVELS_PATH;
-    let src = fs.readFileSync(PATH, 'utf8');
-    let n = 0;
-    for (const r of beat) {
-      const rq = newCapsFor(LEVELS[r.idx].gid);
-      const res = solve(r.idx, LEVELS[r.idx], r.par, NODE_CAP, rq.size ? rq : null);
-      const { segs } = consumedSegments(r.idx, res.path);
-      src = replaceSol(src, r.id, segs);
-      n++;
-      console.log(`  rewrote ${r.id}: sol:[${segs.map(x => `'${x}'`).join(',')}]`);
-    }
-    fs.writeFileSync(PATH, src);
-    console.log(`\nrewrote sol for ${n} transform stages — now run gen-derived + test-dojo.`);
-    console.log('targets must come out unchanged; only par should move.');
-  }
-
-  if (bakeBetter) {
-    const out = {};
-    for (const r of rows) if (r.cum !== null && r.cum < (r.found ?? r.par)) out[r.id] = { par: r.cum, keys: r.cumKeys };
-    fs.writeFileSync(__dirname + '/transform-better.json', JSON.stringify(out, null, 1));
-    console.log(`\nwrote tools/transform-better.json for ${Object.keys(out).length} stages`);
-  }
-}
+main();

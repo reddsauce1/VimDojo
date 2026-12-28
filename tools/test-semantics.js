@@ -677,6 +677,20 @@ console.log('a stage may require a technique par cannot force (lv.requires)');
     bypass.done, false);
   const proper = play(['"','a','y','y','j','d','d','G','"','a','p']);
   check('l26c: the register route completes', proper.done, true);
+  const token = play(['"','a','y','y','j','d','d','G','p']);
+  check('l26c: naming a register but putting the wrong one does NOT complete',
+    [token.lines.join('|'), token.done], ['save me|keep this|junk', false]);
+}
+{
+  const idx = LEVELS.findIndex(l => l.id === 'l27');
+  const play = keys => { loadLevel(idx); for (const k of keys) { if (getS().done) break; handleKey(k); } return getS(); };
+  const dots = play(['A', ';', '<Esc>', 'j', '.', 'j', '.']);
+  check('l27: dot reaches the target buffer but does NOT complete, because no macro was played',
+    [dots.lines.join('|'), dots.done], ['alpha;|beta;|gamma;', false]);
+  check('l27: playing an unrecorded macro does not count as playing one',
+    play(['A', ';', '<Esc>', 'j', '.', 'j', '.', '@', 'a']).done, false);
+  check('l27: the macro route completes',
+    play(['q', 'a', 'A', ';', '<Esc>', 'j', 'q', '@', 'a', '@', 'a']).done, true);
 }
 
 console.log(failed ? `\n${failed} semantics check(s) FAILED` : '\nall semantics checks passed');
