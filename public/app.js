@@ -1,4 +1,4 @@
-// VimDojo — scoring, rendering, input wiring, account sync, leaderboard, boot. Loaded as a classic script (not a module): top-level const/let
+// VimDojo — scoring, rendering, input wiring, account sync, boot. Loaded as a classic script (not a module): top-level const/let
 // share one global lexical scope across levels.js -> engine.js -> app.js, so load
 // order in index.html is load-bearing.
 'use strict';
@@ -231,16 +231,11 @@ function normKey(e){
 window.addEventListener('keydown', e=>{
   const ae = document.activeElement;
   if(ae && (ae.tagName==='INPUT' || ae.tagName==='TEXTAREA')){
-    if(e.key==='Escape'){ closeAuth(); closeBoard(); }
+    if(e.key==='Escape'){ closeAuth(); }
     return;
   }
   if(document.getElementById('authdlg').classList.contains('show')){
     if(e.key==='Escape') closeAuth();
-    return;
-  }
-  const lbdlg = document.getElementById('lb');
-  if(lbdlg.classList.contains('show')){
-    if(e.key==='Escape'){ closeBoard(); e.preventDefault(); }
     return;
   }
   const cheat = document.getElementById('cheat');
@@ -349,7 +344,7 @@ async function afterSignIn(name){
 async function refreshAuth(){
   try{
     const me = await api('me');
-    if(me.httpOk && me.user){ BOARD_PREF = me.leaderboard !== false; await afterSignIn(me.user); return; }
+    if(me.httpOk && me.user){ await afterSignIn(me.user); return; }
   }catch(e){}
   USER = null; renderAuth();
 }
@@ -393,86 +388,22 @@ document.getElementById('btndoregister').addEventListener('click', () => doAuth(
 document.getElementById('btnauthclose').addEventListener('click', closeAuth);
 document.getElementById('ap').addEventListener('keydown', e => { if(e.key==='Enter') doAuth('login'); });
 
-/* ============================== LEADERBOARD ============================== */
-let BOARD_PREF = true;
-function fmtPar(n){ return n > 0 ? '+' + n : String(n); }
-function fmtAgo(ts){
-  if(!ts) return '';
-  const s = Math.floor((Date.now() - ts) / 1000);
-  if(s < 3600) return Math.max(1, Math.floor(s/60)) + 'm';
-  if(s < 86400) return Math.floor(s/3600) + 'h';
-  return Math.floor(s/86400) + 'd';
-}
-async function renderBoard(){
-  const body = document.getElementById('lbbody');
-  body.innerHTML = '<div id="lbmsg">loading&hellip;</div>';
-  let res;
-  try{ res = await api('leaderboard'); }
-  catch(e){ body.innerHTML = '<div id="lbmsg">Network error &mdash; try again.</div>'; return; }
-  if(!res.httpOk){
-    body.innerHTML = '<div id="lbmsg">' +
-      (res.error === 'not signed in' ? 'Sign in to see where you stand.' : esc(res.error || 'unavailable')) +
-      '</div>';
-    return;
-  }
-  if(!res.rows.length){
-    body.innerHTML = '<div id="lbmsg">No scores yet. Clear a stage and the board is yours.</div>';
-    return;
-  }
-  const body_ = res.rows.map((r, i) =>
-    '<tr class="' + (r.name === res.me ? 'you' : '') + '">' +
-      '<td class="rank">' + (i+1) + '</td>' +
-      '<td>' + esc(r.name) + '</td>' +
-      '<td class="num">' + r.stars + '</td>' +
-      '<td class="num">' + r.done + '</td>' +
-      '<td class="num">' + (r.rated ? fmtPar(r.overPar) : '&mdash;') + '</td>' +
-      '<td class="num">' + fmtAgo(r.lastAt) + '</td>' +
-    '</tr>').join('');
-  let self = '';
-  if(res.you) self = 'You are #' + res.you + ' of ' + res.total + '.';
-  else if(BOARD_PREF) self = 'You have no scored stages yet.';
-  else self = 'You are hidden from the board.';
-  body.innerHTML =
-    '<table id="lbtable"><thead><tr><th>#</th><th>player</th>' +
-    '<th class="num">★</th><th class="num">stages</th>' +
-    '<th class="num">&plusmn;par</th><th class="num">last</th></tr></thead>' +
-    '<tbody>' + body_ + '</tbody></table>' +
-    '<div id="lbself">' + self + '</div>';
-}
-function openBoard(){
-  document.getElementById('lbshow').checked = BOARD_PREF;
-  document.getElementById('lb').classList.add('show');
-  renderBoard();
-}
-function closeBoard(){
-  document.getElementById('lb').classList.remove('show');
-  const ae = document.activeElement; if(ae && ae.blur) ae.blur();
-}
-async function setBoardPref(show){
-  BOARD_PREF = show;
-  try{
-    const r = await api('prefs', 'PUT', {leaderboard: show});
-    if(r.httpOk) BOARD_PREF = r.leaderboard;
-  }catch(e){}
-  document.getElementById('lbshow').checked = BOARD_PREF;
-  renderBoard();
-}
+/* ============================== RESET ============================== */
 async function resetProgress(){
-  if(!confirm('Erase every star and best score, here and on the server?\n\nThis cannot be undone.')) return;
+  const where = USER ? 'in this browser and on your account' : 'in this browser';
+  if(!confirm('Erase every star and best score '+where+'?\n\nThis cannot be undone.')) return;
   clearTimeout(syncTimer); // a pending push would otherwise re-upload what we just erased
-  try{
-    const r = await api('progress/reset', 'POST', {});
-    if(!r.httpOk){ toast(r.error || 'reset failed', true); render(); return; }
-  }catch(e){ toast('network error — nothing was reset', true); render(); return; }
+  if(USER){
+    try{
+      const r = await api('progress/reset', 'POST', {});
+      if(!r.httpOk){ toast(r.error || 'reset failed', true); render(); return; }
+    }catch(e){ toast('network error — nothing was reset', true); render(); return; }
+  }
   for(const k in store) delete store[k];
   saveStore();
   renderLevels(); renderTotal(); loadLevel(0);
-  renderBoard();
 }
-document.getElementById('btnboard').addEventListener('click', function(){ openBoard(); this.blur(); });
-document.getElementById('btnlbclose').addEventListener('click', closeBoard);
-document.getElementById('btnlbreset').addEventListener('click', function(){ this.blur(); resetProgress(); });
-document.getElementById('lbshow').addEventListener('change', function(){ setBoardPref(this.checked); });
+document.getElementById('btnwipe').addEventListener('click', function(){ this.blur(); resetProgress(); });
 
 /* ============================== BOOT ============================== */
 let startIdx = 0;
