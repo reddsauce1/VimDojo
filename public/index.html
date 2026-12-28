@@ -180,21 +180,6 @@ details .solx{font-size:12.5px;color:var(--fg);background:var(--panel2);padding:
 #authcard input:focus{outline:2px solid var(--yellow);outline-offset:0}
 #autherr{color:var(--red);font-size:12px;min-height:1.4em;margin:4px 0 8px}
 .reqline{margin-top:8px;font-size:12px;color:var(--yellow)}
-header #btnboard{margin-left:12px}
-#lb{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 85%, transparent);display:none;align-items:center;justify-content:center;z-index:65}
-#lb.show{display:flex}
-#lbcard{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:18px 24px;width:560px;max-width:92vw;max-height:82vh;overflow:auto}
-#lbcard h2{margin:0 0 10px;font-size:14px;letter-spacing:2px;color:var(--yellow)}
-#lbtable{width:100%;border-collapse:collapse;font-size:13px}
-#lbtable th{text-align:left;font-size:10px;letter-spacing:1px;color:var(--muted);font-weight:400;padding:0 8px 6px 0;border-bottom:1px solid var(--border)}
-#lbtable td{padding:5px 8px 5px 0;border-bottom:1px solid color-mix(in srgb, var(--border) 45%, transparent)}
-#lbtable th.num,#lbtable td.num{text-align:right}
-#lbtable td.rank{color:var(--muted)}
-#lbtable tr.you td{color:var(--aqua)}
-#lbmsg{color:var(--muted);font-size:13px;font-family:var(--serif);font-style:italic;padding:6px 0}
-#lbself{color:var(--muted);font-size:12px;margin-top:8px}
-#lbfoot{margin-top:14px;border-top:1px solid var(--border);padding-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-#lbfoot label{font-size:11px;letter-spacing:1px;color:var(--muted);display:flex;gap:6px;align-items:center;cursor:pointer}
 </style>
 
 </head>
@@ -204,7 +189,6 @@ header #btnboard{margin-left:12px}
   <span class="tag" id="tagline">from :q! panic to keystroke golf</span>
   <span class="stars" id="totalstars"></span>
   <button class="btn" id="btntheme" title="Switch between light and dark">theme</button>
-  <button class="btn" id="btnboard">board</button>
   <span id="authbox"></span>
 </header>
 
@@ -242,6 +226,7 @@ header #btnboard{margin-left:12px}
         <details id="solbox"><summary>Solution (spoiler)</summary><div class="solx" id="soltext"></div></details>
         <details id="betterbox"><summary>Beyond par (spoiler)</summary><div class="solx" id="bettertext"></div></details>
       </div>
+      <div class="btnrow" style="margin-top:9px"><button class="btn" id="btnwipe">Reset all progress</button></div>
       <div class="finehint">u undoes · progress saves in this browser · arrow keys are for tourists</div>
     </div></div>
   </div>
@@ -266,20 +251,6 @@ header #btnboard{margin-left:12px}
     <div id="cheatgrid"></div>
     <p class="serifnote">Everything here works in the dojo editor. Everything here works in real vim.</p>
     <button class="btn close" id="btncheatclose">Close (Esc)</button>
-  </div>
-</div>
-
-<div id="lb" role="dialog" aria-label="leaderboard">
-  <div id="lbcard">
-    <h2>LEADERBOARD</h2>
-    <div id="lbbody"></div>
-    <div id="lbfoot">
-      <label><input type="checkbox" id="lbshow"> show me on the board</label>
-      <button class="btn" id="btnlbreset">Reset my progress</button>
-      <button class="btn" id="btnlbclose">Close (Esc)</button>
-    </div>
-    <p class="serifnote" style="margin:10px 0 0">Ranked by stars, then strokes over par. Scores are
-    reported by each player's browser &mdash; a friendly board, not a tribunal.</p>
   </div>
 </div>
 

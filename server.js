@@ -89,66 +89,6 @@ function rateLimited(req) {
   return e.count > 30;
 }
 
-/* ---------- par table ----------
-   Par lives in the DERIVED blob baked into index.html by tools/gen-derived.js, which
-   makes that the single source of truth. Reading it here (rather than emitting a second
-   artifact) means the leaderboard can never rank against a stale par. Cached on mtime,
-   same as sendIndex. */
-let parById = null, parMtime = -1;
-function pars() {
-  const p = path.join(PUBLIC_DIR, 'levels.js');
-  try {
-    const mtime = fs.statSync(p).mtimeMs;
-    if (parById && mtime === parMtime) return parById;
-    const m = fs.readFileSync(p, 'utf8').match(/const DERIVED = (\{[\s\S]*?\});/);
-    if (!m) throw new Error('no DERIVED block in levels.js');
-    const derived = JSON.parse(m[1]);
-    const table = {};
-    for (const id in derived) if (Number.isInteger(derived[id].par)) table[id] = derived[id].par;
-    parById = table;
-    parMtime = mtime;
-  } catch (e) {
-    // Degrade rather than take the game down: the board loses its ±par column, nothing else.
-    console.error('par table load failed:', e.message);
-    if (!parById) parById = {};
-  }
-  return parById;
-}
-
-/* ---------- leaderboard ----------
-   Ranked by stars desc, then strokes-over-par asc.
-
-   Stars first is deliberate. Ranking on ±par alone lets someone who cleared a single
-   stage at par (0 over) outrank someone who cleared all 80 at +5 — the emptier the
-   account, the better the score. Stars can't be gamed that way: they only accumulate by
-   clearing stages, and starsFor() already folds efficiency in (3 stars = at or under
-   par). ±par then breaks ties once players saturate at 240.
-
-   Under-par counts as negative on purpose: par is derived from the *authored* solution,
-   so a genuinely shorter line is possible and should be rewarded. */
-function leaderboard() {
-  const table = pars();
-  const rows = [];
-  for (const key in db.users) {
-    const u = db.users[key];
-    if (u.board === false) continue;
-    const pg = db.progress[key] || {};
-    let stars = 0, done = 0, overPar = 0, rated = 0, lastAt = 0;
-    for (const id in pg) {
-      const e = pg[id];
-      if (!e || !e.stars) continue;
-      done++;
-      stars += e.stars;
-      if (Number.isInteger(table[id]) && Number.isInteger(e.best)) { overPar += e.best - table[id]; rated++; }
-      if (e.ts > lastAt) lastAt = e.ts;
-    }
-    if (!done) continue; // no score yet — omit rather than pad the board with zeroes
-    rows.push({ name: u.name, stars, done, overPar, rated, lastAt: lastAt || null });
-  }
-  rows.sort((a, b) => b.stars - a.stars || a.overPar - b.overPar || a.name.localeCompare(b.name));
-  return rows;
-}
-
 /* ---------- progress validation/merge ---------- */
 function mergeProgress(user, incoming) {
   const cur = db.progress[user] || {};
@@ -167,8 +107,7 @@ function mergeProgress(user, incoming) {
         best: Math.min(c.best || Infinity, best || Infinity),
       };
       if (cur[id].best === Infinity) delete cur[id].best;
-      // Stamp only when the record actually improves. Scores are client-asserted, so this
-      // is the audit trail: 80 stages stamped within one second is not human play.
+      // When the record last improved, not when the stage was last played.
       if (cur[id].best !== undefined && cur[id].best !== c.best) cur[id].ts = Date.now();
       else if (c.ts) cur[id].ts = c.ts;
     }
@@ -306,30 +245,7 @@ async function handleAPI(req, res, route) {
   if (route === 'GET /api/me') {
     if (!user) return sendJSON(res, 401, { error: 'not signed in' });
     const u = db.users[user];
-    return sendJSON(res, 200, { user: u ? u.name : user, leaderboard: !u || u.board !== false });
-  }
-  if (route === 'GET /api/leaderboard') {
-    // Sign-in required: every scored player has an account anyway, and this keeps the
-    // username list from being enumerable by anonymous visitors.
-    if (!user) return sendJSON(res, 401, { error: 'not signed in' });
-    const rows = leaderboard();
-    const me = db.users[user] ? db.users[user].name : user;
-    const rank = rows.findIndex(r => r.name === me);
-    return sendJSON(res, 200, {
-      rows: rows.slice(0, 200),
-      total: rows.length,
-      you: rank < 0 ? null : rank + 1,
-      me,
-    });
-  }
-  if (route === 'PUT /api/prefs') {
-    if (!user) return sendJSON(res, 401, { error: 'not signed in' });
-    let body;
-    try { body = JSON.parse(await readBody(req) || '{}'); } catch (e) { return sendJSON(res, 400, { error: 'bad request' }); }
-    const u = db.users[user];
-    if (!u) return sendJSON(res, 401, { error: 'not signed in' });
-    if (typeof body.leaderboard === 'boolean') { u.board = body.leaderboard; save(); }
-    return sendJSON(res, 200, { leaderboard: u.board !== false });
+    return sendJSON(res, 200, { user: u ? u.name : user });
   }
   if (route === 'POST /api/progress/reset') {
     // The merge is max(stars)/min(best), so a bad submission is otherwise permanent —

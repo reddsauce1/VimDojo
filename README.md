@@ -24,8 +24,8 @@ PORT=8080 node server.js  # custom port
 ```
 
 No dependencies. The server serves the files in `public/` and a small JSON API for
-accounts, progress sync and the leaderboard. Accounts use scrypt-hashed passwords and
-httpOnly session cookies; data lives in `data/store.json`. Without an account, progress
+accounts and progress sync. Accounts use scrypt-hashed passwords and httpOnly session
+cookies; data lives in `data/store.json`. Without an account, progress
 stays in your browser's localStorage.
 
 ## How stages are authored
