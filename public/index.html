@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vim Dojo — interactive vim trainer</title>
+<script>
+/* Runs before first paint so a saved theme never flashes the other one. */
+try{
+  const savedTheme = localStorage.getItem('vimdojo-theme');
+  if(savedTheme==='dark' || savedTheme==='light') document.documentElement.dataset.theme = savedTheme;
+}catch(e){ /* storage blocked: follow the system theme */ }
+</script>
 <style>
 :root{
   --bg:#1d2021; --panel:#282828; --panel2:#3c3836; --border:#504945;
@@ -154,10 +161,12 @@ details .solx{font-size:12.5px;color:var(--fg);background:var(--panel2);padding:
 /* cheatsheet */
 #cheat{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 85%, transparent);display:none;align-items:center;justify-content:center;z-index:60}
 #cheat.show{display:flex}
-#cheatcard{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:18px 24px;max-width:760px;max-height:82vh;overflow:auto}
+#cheatcard{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:18px 24px;width:min(1000px,94vw);max-height:88vh;overflow:auto}
 #cheatcard h2{margin:0 0 10px;font-size:14px;letter-spacing:2px;color:var(--yellow)}
-#cheatgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 22px}
-#cheatgrid .cg{font-size:11px;letter-spacing:2px;color:var(--aqua);margin-top:10px;font-weight:700}
+#cheatgrid{columns:250px;column-gap:22px}
+#cheatgrid section{break-inside:avoid;padding-bottom:10px}
+#cheatgrid kbd{flex:none}
+#cheatgrid .cg{font-size:11px;letter-spacing:2px;color:var(--aqua);font-weight:700}
 #cheatcard .close{margin-top:14px}
 .serifnote{font-family:var(--serif);color:var(--muted);font-size:13px;font-style:italic}
 #authbox{margin-left:12px;font-size:12px;display:flex;gap:8px;align-items:center}
@@ -192,8 +201,9 @@ header #btnboard{margin-left:12px}
 <body>
 <header>
   <h1>VIM<span class="tld">·</span>DOJO</h1>
-  <span class="tag">sixteen belts &times; five stages &mdash; from :q! panic to keystroke golf</span>
+  <span class="tag" id="tagline">from :q! panic to keystroke golf</span>
   <span class="stars" id="totalstars"></span>
+  <button class="btn" id="btntheme" title="Switch between light and dark">theme</button>
   <button class="btn" id="btnboard">board</button>
   <span id="authbox"></span>
 </header>

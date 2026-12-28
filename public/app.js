@@ -25,7 +25,6 @@ function showOverlay(st){
   let m = st===3 ? 'Under par. The sensei bows.' :
           st===2 ? 'Passed. Now golf it.' :
                    'Cleared — but heavy-handed. Replay for the stars.';
-  if(S.lv.si===2 && S.lv.gi < GROUPS.length-2) m += ' Next belt unlocked.';
   document.getElementById('omsg').textContent = m;
   const best = store[lv.id].best;
   document.getElementById('odetail').innerHTML =
@@ -277,20 +276,41 @@ document.getElementById('btncheatclose').addEventListener('click', function(){ d
 document.getElementById('btnreplay').addEventListener('click', function(){ loadLevel(S.idx); this.blur(); });
 document.getElementById('btnnext').addEventListener('click', function(){ nextLevel(); this.blur(); });
 
-/* ============================== CHEATSHEET ============================== */
+/* ============================== CHEATSHEET ==============================
+   Built from each belt's `keys`, so a new belt appears here without a second edit. */
 (function(){
-  const groups = [
-    ['MOTION', [['h j k l','left down up right'],['w b e','word fwd / back / end'],['0 ^ $','line start / first char / end'],['gg G {n}G','top / bottom / line n'],['f t F T {c}','find char (fwd/till/back)'],['; ,','repeat find / reverse'],['/text ⏎ n N','search / next / prev']]],
-    ['OPERATOR', [['d + motion','delete'],['c + motion','change (delete + insert)'],['y + motion','yank (copy)'],['dd cc yy','whole line'],['D C','delete / change to line end'],['x X','delete char (fwd / back)'],['p P','put below-after / above-before']]],
-    ['TEXT OBJECT', [['iw aw','inner / around word'],['i" a"','inside / around quotes'],['i( a( i{ a{','inside / around brackets']]],
-    ['INSERT', [['i a','before / after cursor'],['I A','line start / line end'],['o O','open line below / above'],['R','replace mode (overwrite)'],['Esc','back to normal mode']]],
-    ['POWER', [['{n} anything','counts: 3w, d2w, 3dd'],['.','repeat last change'],['r{c} ~','replace char / flip case'],['J','join lines'],['v V','visual char / line'],['u Ctrl-r','undo / redo']]],
-  ];
-  document.getElementById('cheatgrid').innerHTML = groups.map(([g,rows])=>
-    '<div style="grid-column:1/-1" class="cg">'+g+'</div>'+
-    rows.map(([k,d])=>'<div class="keyrow"><kbd>'+esc(k)+'</kbd><span class="kd">'+esc(d)+'</span></div>').join('')
+  // A lone em dash is how bosses and the sandbox say "no new keys".
+  const sections = GROUPS
+    .map(g => [g.title, g.keys.filter(([k]) => k !== '\u2014')])
+    .filter(([, rows]) => rows.length);
+  sections.unshift(['Grammar', [
+    ['d c y + motion','delete / change / yank a range'],['d c y + object','same, on a text object'],
+    ['{n} + motion','repeat it n times'],
+  ]]);
+  // Supported by the engine but not taught by any belt.
+  sections.push(['Also works', [
+    ['T{c}','till char \u2190'],['i[ a[ i{ a{','inside / around [ ] and { }'],['( )','previous / next sentence'],['X','delete char before'],
+    ['Y','yank line'],['J','join lines'],['~','flip case of char'],
+  ]]);
+  document.getElementById('cheatgrid').innerHTML = sections.map(([title,rows])=>
+    '<section><div class="cg">'+esc(title.toUpperCase())+'</div>'+
+    rows.map(([k,d])=>'<div class="keyrow"><kbd>'+esc(k)+'</kbd><span class="kd">'+esc(d)+'</span></div>').join('')+'</section>'
   ).join('');
+  const beltCount = GROUPS.filter(g => g.stages[0].type !== 'free').length;
+  const stageCount = LEVELS.filter(lv => lv.type !== 'free').length;
+  document.getElementById('tagline').textContent =
+    beltCount+' belts, '+stageCount+' stages \u2014 from :q! panic to keystroke golf';
 })();
+
+/* ============================== THEME ============================== */
+document.getElementById('btntheme').addEventListener('click', function(){
+  const root = document.documentElement;
+  const system = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  const next = (root.dataset.theme || system) === 'light' ? 'dark' : 'light';
+  root.dataset.theme = next;
+  try{ localStorage.setItem('vimdojo-theme', next); }catch(e){ toast('theme not saved: browser storage is blocked', true); render(); }
+  this.blur();
+});
 
 /* ============================== ACCOUNT SYNC ============================== */
 let USER = null;
