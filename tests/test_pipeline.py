@@ -60,7 +60,7 @@ def test_generator_is_a_noop_and_warning_free() -> None:
 def test_every_stage_completes_at_exactly_par() -> None:
     result = _run("tools/test-dojo.js")
     assert result.returncode == 0, f"test-dojo.js failed:\n{result.stdout}\n{result.stderr}"
-    assert "135/135 stages complete at exactly par" in result.stdout, (
+    assert "150/150 stages complete at exactly par" in result.stdout, (
         "not every stage completes at its par:\n" + result.stdout[-2000:]
     )
 

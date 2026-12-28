@@ -17,5 +17,5 @@ LEVELS.forEach((lv, i) => {
   else if (S.keys !== lv.par) { fail++; console.log(`FAIL ${lv.id}: completed at ${S.keys} keys but par is ${lv.par}`); }
   else ok++;
 });
-console.log(`${ok}/135 stages complete at exactly par${fail ? `, ${fail} FAILURES` : ''}`);
+console.log(`${ok}/150 stages complete at exactly par${fail ? `, ${fail} FAILURES` : ''}`);
 process.exit(fail ? 1 : 0);

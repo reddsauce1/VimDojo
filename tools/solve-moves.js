@@ -155,6 +155,9 @@ function solve(idx, lv, vocab, require) {
     const bucket = buckets[cost];
     if (!bucket || !bucket.length) { cost++; continue; }
     const { state, path } = bucket.pop();
+    // Accept a finish only when its own cost comes up. Phrases differ in length, so the first
+    // finish generated from a state is not necessarily the cheapest one.
+    if (state.done) return { par: cost, path, expanded };
     if ((best.get(key(state)) ?? Infinity) < cost) continue; // stale queue entry
     expanded++;
 
@@ -172,7 +175,6 @@ function solve(idx, lv, vocab, require) {
       if (require && next.tIdx > state.tIdx && !phrase.toks.some(t => require.has(t))) continue;
 
       const nextCost = cost + phrase.keys.length;
-      if (next.done) return { par: nextCost, path: [...path, phrase], expanded };
       const kk = key(next);
       if ((best.get(kk) ?? Infinity) <= nextCost) continue;
       best.set(kk, nextCost);
