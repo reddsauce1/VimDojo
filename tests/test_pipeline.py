@@ -84,6 +84,18 @@ def test_intentional_semantics_are_preserved() -> None:
     )
 
 
+def test_transform_solver_replays_what_it_claims() -> None:
+    """The solver exits non-zero when a line it found does not replay in the real engine.
+
+    These stages yank and put, so they fail if the search lets register contents leak from
+    one branch into another. The low cap keeps this quick; it is not a check on their pars.
+    """
+    result = _run("tools/solve-transforms.js", "l10b", "l11d", "l26d", "--cap", "20000")
+    assert result.returncode == 0, (
+        f"solve-transforms.js failed:\n{result.stdout}\n{result.stderr}"
+    )
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
