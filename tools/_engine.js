@@ -40,7 +40,7 @@ function load(opts) {
     : '';
 
   eval(source() + '\n;' + quiet +
-    'globalThis.__T = { loadLevel, handleKey, LEVELS, GROUPS, getS: () => S, setS: v => { S = v } };');
+    'globalThis.__T = { loadLevel, handleKey, LEVELS, GROUPS, parCommands, getS: () => S, setS: v => { S = v } };');
   return globalThis.__T;
 }
 

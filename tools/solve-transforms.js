@@ -71,7 +71,7 @@ function copyState(s) {
   return {
     ...s, lines: s.lines.slice(), regs: { ...s.regs }, recKeys: s.recKeys.slice(),
     usedKeys: new Set(s.usedKeys), macros: { ...s.macros },
-    macroBuf: s.macroBuf && s.macroBuf.slice(), undo: [], redo: [], keyLog: [],
+    macroBuf: s.macroBuf && s.macroBuf.slice(), undo: [], redo: [], keyLog: [], commands: [[]],
   };
 }
 const pendingCommand = s => s.op || s.count || s.opCount || s.pendingChar || s.tobj || s.gPend ||

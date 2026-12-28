@@ -32,6 +32,7 @@ function restore(snapshot) {
   Object.assign(S, snapshot, {
     lastFind: snapshot.lastFind ? { ...snapshot.lastFind } : null,
     lines: snapshot.lines.slice(),
+    commands: [[]], // display only; without this it grows for the whole search
   });
   setS(S);
 }

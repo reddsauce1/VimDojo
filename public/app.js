@@ -29,8 +29,36 @@ function showOverlay(st){
   const best = store[lv.id].best;
   document.getElementById('odetail').innerHTML =
     'keystrokes <b>'+S.keys+'</b> · par <b>'+lv.par+'</b> · best <b>'+best+'</b>';
+  document.getElementById('okeys').innerHTML =
+    keyRow('You', S.keys, S.commands) + keyRow('Par', lv.par, parCommands(S.idx));
   document.getElementById('btnnext').style.display = (S.idx < LEVELS.length-1) ? '' : 'none';
   document.getElementById('overlay').classList.add('show');
+}
+/* The par answer as commands. It is played through the engine rather than split on `sol`,
+   so both rows break in the same places. Type 'free' keeps the replay from completing the
+   stage a second time. */
+function parCommands(idx){
+  const live = S, lv = LEVELS[idx];
+  const keys = [...lv.sol.join('')].map(ch => ch==='\u238b' ? '<Esc>' : ch==='\u23ce' ? '<CR>' : ch);
+  S = freshState(idx, {...lv, type:'free'});
+  // A stage completes before a trailing Esc, so that key is not part of par.
+  for(const k of keys.slice(0, lv.par)) handleKey(k);
+  const commands = S.commands;
+  S = live;
+  render();
+  return commands;
+}
+function keyRow(label, count, commands){
+  const runs = [];
+  for(const keys of commands){
+    const text = keys.map(keyLabel).join('');
+    const last = runs[runs.length-1];
+    if(last && last.text===text) last.times++;
+    else runs.push({text, times:1});
+  }
+  return '<div class="okrow"><div class="oklabel">'+label+' <b>'+count+'</b></div><div class="okcmds">'+
+    runs.map(({text, times}) => '<span>'+esc(text)+(times>1 ? '<i>\u00d7'+times+'</i>' : '')+'</span>').join('')+
+    '</div></div>';
 }
 function hideOverlay(){ document.getElementById('overlay').classList.remove('show'); }
 function nextLevel(){ if(S.idx < LEVELS.length-1 && unlocked(S.idx+1)) loadLevel(S.idx+1); else hideOverlay(); }
@@ -51,6 +79,7 @@ function unlocked(i){
 }
 
 /* ============================== RENDER ============================== */
+const keyLabel = k => ({'<Esc>':'⎋', '<CR>':'⏎', '<BS>':'⌫', '<C-r>':'^r', ' ':'␣'})[k] || k;
 const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function inSel(r,c){
   if(!S.anchor) return false;
@@ -123,7 +152,7 @@ function render(){
   else cm.textContent = '';
 
   document.getElementById('keylog').innerHTML =
-    S.keyLog.map(k=>'<span>'+esc(k.replace('<Esc>','⎋').replace('<CR>','⏎').replace('<BS>','⌫').replace('<C-r>','^r').replace(' ','␣'))+'</span>').join('');
+    S.keyLog.map(k=>'<span>'+esc(keyLabel(k))+'</span>').join('');
 
   if(lv.type==='transform' && lv.target){
     let th = '';
