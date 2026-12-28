@@ -418,6 +418,7 @@ function opLines(op, a, b){
 function put(after){
   const src = regRead();
   if(src.text==='' && !src.line){ toast('Nothing in register'); return; }
+  if(S.regPend) S.usedKeys.add('"'+S.regPend+'p');  // for `requires`; P counts as well
   pushUndo();
   if(src.line){
     const ls = src.text.split('\n');
@@ -726,6 +727,7 @@ function normalKey(k){
     const macro = S.macros[reg];
     if(!macro || !macro.length){ toast('Nothing in register @'+reg); clearPend(); return; }
     S.lastMacroReg = reg;
+    S.usedKeys.add('@'+reg);  // for `requires`: a playback that ran, whether by name or @@
     clearPend();
     replaySeq(macro.slice(), n);
     return;
