@@ -1,0 +1,11 @@
+data/
+logs/
+.DS_Store
+node_modules/
+.venv/
+__pycache__/
+scripts/eval_loop.py
+scripts/eval_loop_db.py
+.claude/agents/evaluator_rubric.md
+CLAUDE.md
+CLAUDE.local.md

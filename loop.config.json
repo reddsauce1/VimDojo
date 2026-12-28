@@ -1,0 +1,29 @@
+{
+  "_comment": "Config for agent-loop 0.2.0 (github.com/reddsauce1/agent-loop). Committed rather than gitignored as agent-loop's convention suggests: the tool allowlist is a project safety property, not a per-user preference. test_command is left at the default (null = pytest on the driving interpreter): agent-loop requires Python 3.11+, so it can only run under .venv anyway, which makes an explicit command redundant. tests/test_pipeline.py wraps the four node tools.",
+  "max_iterations": 10,
+  "models": {
+    "planner": "opus",
+    "generator": "sonnet",
+    "evaluator": "sonnet"
+  },
+  "allowed_tools": {
+    "planner": "Read,Grep,Glob",
+    "generator": [
+      "Read",
+      "Write",
+      "Edit",
+      "Bash(node tools/*)",
+      "Bash(python3 tests/*)",
+      "Bash(python3 -m pytest*)",
+      "Bash(ls*)",
+      "Bash(cat*)",
+      "Bash(find *)",
+      "Bash(.venv/bin/python*)",
+      "Bash(git diff*)",
+      "Bash(git status*)"
+    ],
+    "_tools_comment": "Deliberately NOT Bash(node*) \u2014 by agent-loop's own argument against Bash(bash*), a bare `node -e` is arbitrary code execution and would make every other entry decorative. Scoping to `node tools/*` still lets the generator run the whole pipeline (gen-derived, test-dojo, fuzz-dojo, test-semantics) and both solvers, which is all it needs.",
+    "_evaluator_comment": "Runs isolated by design; any non-empty value here is ignored with a warning.",
+    "evaluator": ""
+  }
+}
