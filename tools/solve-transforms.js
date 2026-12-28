@@ -26,12 +26,13 @@ const MOTIONS = [...'hjklwbeWBE0^$G_+-%{}fFtT;,nN*#'];
 const TEACHES = {
   g07: { keys: ['d', 'x', 'D'], lesson: ['d', 'x', 'D'] },
   g08: { keys: [...'iaIAoO'], lesson: ['insert'] },
-  g09: { keys: ['c', 'C'], objects: { c: `"'` }, lesson: ['c', 'C'] },
+  g09: { keys: ['c', 'C'], lesson: ['c', 'C'] },
   g10: { keys: ['y', 'p', 'P'], lesson: ['y', 'put'] },
   g14: { keys: ['.', 'r'], lesson: ['.', 'r'] },
   g11: { counts: true, lesson: ['count'] },
   g13: { keys: ['v', 'V'], lesson: ['visual'] },
   g15: {},
+  g29: { objects: { c: `"'`, d: `"'`, y: `"'` }, lesson: ['obj:"', "obj:'"] },
   g12: { objects: { c: `w"'([{`, d: `w"'([{`, y: `w"'([{` }, lesson: [...`w"'([{`].map(o => 'obj:' + o) },
   g21: { objects: { c: 'W`', d: 'W`', y: 'W`' }, lesson: ['obj:W', 'obj:`'] },
   g22: { objects: { c: '<t', d: '<t', y: '<t' }, lesson: ['obj:<', 'obj:t'] },
@@ -41,6 +42,7 @@ const TEACHES = {
   g25: { keys: ['>', '<', 'R'], lesson: ['>', '<', 'R'] },
   g26: { registers: ['a', 'b'], lesson: ['named'] },
   g27: { macros: true, lesson: ['macro'] },
+  g30: {},
 };
 
 function taughtBy(gid) {
@@ -123,8 +125,9 @@ function keysFor(s, typed, taught, targetFlat) {
   const count = s.op ? s.opCount : s.count;
   const digits = [...(count ? '0123456789' : '123456789')];
   const jumps = ['G', '|', 'g'];
-  // {n}G and {n}| are movement-belt lessons; a count on anything else waits for g11.
-  if (count && !taught.counts) return count.length < 2 ? digits.concat(jumps) : jumps;
+  // Counted motions are a movement-belt lesson; a count on an edit waits for g11.
+  const COUNTED = [...'hjklwbe'];
+  if (count && !taught.counts) return (count.length < 2 ? digits : []).concat(jumps, s.op ? [] : COUNTED);
   // `0` extends a count, so once two digits are in it has to go too or counts never stop growing.
   const base = MOTIONS.filter(k => k !== '0' || !count).concat('g', count.length < 2 ? digits : [], count ? '|' : []);
   if (s.mode === 'visual' || s.mode === 'vline') return base.concat('d', 'y', 'c');

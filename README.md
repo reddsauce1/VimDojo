@@ -1,7 +1,7 @@
 # Vim Dojo 🥋
 
-An interactive, in-browser vim trainer: 27 belts × five stages (learn → drill → apply →
-stretch → golf) = **135 par-scored challenges**, plus an unscored sandbox. It is driven by
+An interactive, in-browser vim trainer: 30 belts × five stages (learn → drill → apply →
+stretch → golf) = **150 par-scored challenges**, plus an unscored sandbox. It is driven by
 a real modal-editing engine written in vanilla JS: normal/insert/replace/visual modes,
 operators, motions, counts, text objects, search, named registers, macros, undo/redo and
 dot-repeat. It follows real vim closely; the few deliberate differences are asserted in
@@ -37,7 +37,7 @@ every stage is solvable at par by construction.
 
 ```sh
 node tools/gen-derived.js   # regenerate DERIVED after editing stages (review its report!)
-node tools/test-dojo.js     # all 135 stages must complete at exactly par
+node tools/test-dojo.js     # all 150 stages must complete at exactly par
 node tools/fuzz-dojo.js     # random keystrokes, must not crash
 node tools/test-semantics.js  # intentional engine behaviour must be unchanged
 ```
