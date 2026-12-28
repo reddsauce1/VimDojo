@@ -151,13 +151,20 @@ details .solx{font-size:12.5px;color:var(--fg);background:var(--panel2);padding:
 /* overlay */
 #overlay{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 80%, transparent);display:none;align-items:center;justify-content:center;z-index:50}
 #overlay.show{display:flex}
-#ocard{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:26px 34px;text-align:center;max-width:420px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+#ocard{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:26px 34px;text-align:center;width:min(480px,94vw);box-sizing:border-box;max-height:92vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.35)}
 #ocard h2{margin:0 0 4px;letter-spacing:3px;font-size:15px;color:var(--green)}
 #ostars{font-size:34px;color:var(--yellow);letter-spacing:6px;margin:8px 0}
 #ostars .off{color:var(--panel2);-webkit-text-stroke:1px var(--border)}
 #omsg{font-family:var(--serif);font-style:italic;color:var(--muted);margin:2px 0 12px;font-size:14px}
 #odetail{font-size:13px;margin-bottom:16px}
 #odetail b{color:var(--orange)}
+#okeys{text-align:left;margin-bottom:18px}
+.okrow{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.oklabel{flex:none;width:58px;font-size:12px;line-height:22px;color:var(--muted)}
+.oklabel b{color:var(--fg)}
+.okcmds{display:flex;flex-wrap:wrap;gap:4px;min-width:0;max-height:26vh;overflow:auto}
+.okcmds span{background:var(--panel2);border-radius:3px;padding:0 6px;font-size:12.5px;line-height:22px;overflow-wrap:anywhere}
+.okcmds i{font-style:normal;color:var(--muted);margin-left:4px}
 
 /* cheatsheet */
 #cheat{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 85%, transparent);display:none;align-items:center;justify-content:center;z-index:60}
@@ -239,6 +246,7 @@ details .solx{font-size:12.5px;color:var(--fg);background:var(--panel2);padding:
     <div id="ostars"></div>
     <div id="omsg"></div>
     <div id="odetail"></div>
+    <div id="okeys"></div>
     <div class="btnrow" style="justify-content:center">
       <button class="btn" id="btnreplay">Replay (Esc)</button>
       <button class="btn" id="btnnext">Next level (Enter)</button>

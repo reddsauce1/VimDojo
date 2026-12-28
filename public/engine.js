@@ -9,9 +9,8 @@ function saveStore(){ try{ localStorage.setItem('vimdojo-v1', JSON.stringify(sto
 
 let S = null;
 
-function loadLevel(idx){
-  const lv = LEVELS[idx];
-  S = {
+function freshState(idx, lv){
+  return {
     idx, lv,
     lines: lv.start.slice(),
     r:0, c:0, goal:0,
@@ -21,7 +20,7 @@ function loadLevel(idx){
     anchor:null,
     regs:{'"':{text:'', line:false}}, regPend:null, regWait:false,
     undo:[], redo:[],
-    keys:0, keyLog:[],
+    keys:0, keyLog:[], commands:[],
     lastFind:null, search:'', searchBuf:'',
     tIdx:0, done:false, msg:'',
     recKeys:[], recMut:false, recSkip:false, lastChange:null, replaying:false,
@@ -29,6 +28,9 @@ function loadLevel(idx){
     macros:{}, macroReg:null, macroBuf:null, qWait:false, atWait:false, lastMacroReg:null,
     replayDepth:0, replayBudget:0,
   };
+}
+function loadLevel(idx){
+  S = freshState(idx, LEVELS[idx]);
   hideOverlay();
   renderSide(); renderLevels(); render();
 }
@@ -958,7 +960,9 @@ function handleKey(k){
     if(idle){
       if(S.recMut && !S.recSkip && S.recKeys.length) S.lastChange = S.recKeys.slice();
       S.recKeys = []; S.recMut = false; S.recSkip = false;
+      S.commands.push([]);
     }
+    S.commands[S.commands.length-1].push(k);  // the whole attempt, one entry per command
     S.recKeys.push(k);
     if(k==='u' || k==='<C-r>' || k==='.' || k==='q' || k==='@') S.recSkip = true;
     S.keys++;

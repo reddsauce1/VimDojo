@@ -12,7 +12,7 @@
 'use strict';
 
 const engine = require('./_engine');
-const { loadLevel, handleKey, LEVELS, getS } = require('./_engine').load({quiet:true});
+const { loadLevel, handleKey, LEVELS, parCommands, getS } = require('./_engine').load({quiet:true});
 
 const SANDBOX = LEVELS.findIndex(l => l.type === 'free');
 if (SANDBOX < 0) { console.error('no free-type level to use as a scratch buffer'); process.exit(1); }
@@ -691,6 +691,25 @@ console.log('a stage may require a technique par cannot force (lv.requires)');
     play(['A', ';', '<Esc>', 'j', '.', 'j', '.', '@', 'a']).done, false);
   check('l27: the macro route completes',
     play(['q', 'a', 'A', ';', '<Esc>', 'j', 'q', '@', 'a', '@', 'a']).done, true);
+}
+
+console.log('the finish screen splits an attempt into whole commands');
+{
+  const commandsOf = keys => { run(['one "two" three four', 'five'], 0, 0, keys); return getS().commands.map(c => c.join('')); };
+  check('counts, operators and text objects each stay in one piece',
+    commandsOf([...'2wd2w', 'd', 'i', '"', 'g', 'g', 'f', 'x']), ['2w', 'd2w', 'di"', 'gg', 'fx']);
+  check('an insert runs to its Esc, a search to its Enter, a selection to its operator',
+    commandsOf(['c', 'w', 'h', 'i', '<Esc>', '/', 'f', '<CR>', 'v', 'e', 'd']), ['cwhi<Esc>', '/f<CR>', 'ved']);
+  check('dot counts as the one key typed, not the keys it replays',
+    commandsOf(['x', '.']), ['x', '.']);
+  const wrong = LEVELS.map((lv, i) => {
+    if (lv.type === 'free') return null;
+    loadLevel(i);
+    const before = getS();
+    const total = parCommands(i).flat().length;
+    return total === lv.par && getS() === before && before.keys === 0 ? null : lv.id;
+  }).filter(Boolean);
+  check('every par answer shows exactly par keys and leaves the live attempt alone', wrong, []);
 }
 
 console.log(failed ? `\n${failed} semantics check(s) FAILED` : '\nall semantics checks passed');
