@@ -175,6 +175,7 @@ function renderLevels(){
   const list = document.getElementById('levellist');
   let out = '';
   GROUPS.forEach((g, gi) => {
+    if(g.unit && g.unit !== (GROUPS[gi-1]||{}).unit) out += '<div class="unit">'+esc(g.unit.toUpperCase())+'</div>';
     const stages = g.stages;
     const free = stages[0].type === 'free';
     const gUn = unlocked(FLATIDX[gi][0]);
